@@ -1,0 +1,47 @@
+# Sseddume Labs: setup guide (build 0.5)
+
+The step-by-step GitHub sheet (which file goes where, in what order) is the "Sseddume Labs: GitHub direction sheet" document.
+
+## Updating from an earlier build (no data loss)
+1. Unzip this project and upload **all of its contents** to the same repo on `main` (Add file > Upload files), overwriting the old files. Keep the same repo and the same four secrets.
+2. Wait for **Actions > Build Android APK** to turn green, then download `sseddume-labs-apk`.
+3. Install the new APK **over** the old app. Do not uninstall. The database upgrades itself (new tables for suppliers); existing products, stock, sales, orders and expenses stay.
+
+## The scanner fix is now built in
+The camera failure ("Attempt to invoke virtual method ... on a null object reference") was R8 renaming the camera/barcode library classes in release builds. `tool/patch_android.py` now writes the keep rules (`mobile_scanner`, `mlkit`, `camerax`) and wires them into every build automatically, and it turns code shrinking off. **You no longer need to add any keep rules by hand.** If you added a `proguard-rules.pro` or edited the workflow yourself, uploading this version simply replaces it with the same rules.
+The build stops with a clear error if the rules or the camera permission are missing, so a broken scanner cannot be shipped by accident.
+
+## If a build fails
+Open the failed run in **Actions**. A step named **"Show the real error"** now appears at the bottom and prints the exact cause in a few lines. Send Claude a screenshot of that step.
+
+## What is new in 0.5
+- **Scan to add stock** (Products > the box icon): scan an item, enter quantity, cost, optional supplier and expiry, save, scan the next one. A code that is not yet in the shop offers **Create new product** (the code is linked, so no label is needed) or **Link to a product**.
+- **Label queue** (Products > the QR icon): products wait here to be printed together, with optional price on the label. Stock-in and new products without a code add themselves to the queue. Filter **No label yet** shows what still needs a QR code.
+- **Expiry dates** on stock, with an "expired or expiring soon" list, product tags and a warning when selling.
+- **Close cash drawer** (More): starting cash + cash in - cash out, count the drawer, and the difference is recorded.
+- **Per-worker permissions** (More > Team > tap a worker > Permissions).
+- **Sell screen:** today's numbers for owner/managers, low-stock banner with Restock, quick amount buttons (10 g, 50 g, 100 g...), **Sell now (cash)** in one tap, Receipts list with Print (57 mm receipt printer or PDF) and WhatsApp.
+- **Credit due dates** and an Overdue list; **owner setting** to block selling more than the stock shows.
+- **Report as PDF** to send on WhatsApp; **OLED black** and **High contrast** themes; **Kiswahili** language.
+- Database upgrades itself to version 4 on install (your data stays).
+
+## What was new in 0.4 (build fix: the Android build file no longer uses the removed proguard-android.txt)
+- **QR labels, printed or sent as a PDF.** Products > tap a product > **Print labels** (or the QR icon at the top for all products). Choose how many labels, **QR code** or **Barcode**, then:
+  - **Send PDF (WhatsApp)** opens the phone's share sheet. Pick WhatsApp (or email, Drive...) and send the PDF to any phone, shop or cyber cafe that has a printer.
+  - **Print** opens the phone's own print screen (printer, or Save as PDF).
+- Print on A4 sticker paper (27 labels per page) and cut along the grey lines. QR is the default because it scans fastest and best from small, scratched or curved stickers. The 13-digit number is printed beside it so a worker can type it if a label is damaged.
+- The product screen now shows the QR code on screen too.
+
+## What was new in 0.3
+- Themes: Phone setting / Light / Dark, plus six colours (More > Settings > Appearance). Each phone keeps its own choice.
+- Suppliers: add suppliers, record stock bought on credit or paid now (cash / MoMo / Airtel / bank), pay suppliers later, see what you owe. Cash paid to suppliers now reduces "Cash in minus cash out" in Reports.
+- Tap any sale in Reports to see its receipt and send it again on WhatsApp (also works for cancelled sales).
+- Stock History for each product (who added, sold, cancelled or counted it).
+- Edit a customer's name, phone and credit limit. "Send reorder list" on WhatsApp from Reports.
+- Fixes: a crash when a worker closed Settings, stale search/report results, duplicate units.
+
+## Known limits
+- Data is stored on each phone only (no sync yet). Uninstalling the app erases it. Treat this build as a pilot on one phone per shop.
+- Worker accounts exist only on the phone where the owner made them until sync arrives. There is no password recovery for the owner yet.
+- Not built yet: sync between phones, live MTN/Airtel collection, Windows version.
+- The Luganda text is a first draft and needs a native speaker's review (`lib/core/strings.dart`).
