@@ -1,4 +1,4 @@
-# Sseddume Labs: setup guide (build 0.5)
+# Sseddume Labs: setup guide (build 0.6)
 
 The step-by-step GitHub sheet (which file goes where, in what order) is the "Sseddume Labs: GitHub direction sheet" document.
 
@@ -14,7 +14,15 @@ The build stops with a clear error if the rules or the camera permission are mis
 ## If a build fails
 Open the failed run in **Actions**. A step named **"Show the real error"** now appears at the bottom and prints the exact cause in a few lines. Send Claude a screenshot of that step.
 
-## What is new in 0.5
+## What is new in 0.6: cloud sync
+- **Every phone of a shop shares the same data** (products, stock, sales, credit, orders, expenses...) through Supabase. Workers log in with **shop code + username + password** on their own phones. Everything still works offline and catches up when the internet returns.
+- Set-up steps are in the "Sseddume Labs: Supabase and go-live guide" document. The server files are in the `server/` folder of this zip (`01_setup.sql`, `02_team_admin.ts`).
+- Two GitHub secrets switch cloud mode on: `SUPABASE_URL` and `SUPABASE_ANON_KEY` (put your project's **publishable key** in the second one). Without them the app builds as a phone-only app, exactly as before.
+- Owner: Settings > **Connect shop to the cloud** uploads everything already on the phone. More > Team creates worker accounts in the cloud (passwords 6+ characters).
+- A cloud icon on the Sell screen shows whether everything is saved; More shows the details.
+- Database upgrades itself to version 5 on install (your data stays).
+
+## What was new in 0.5
 - **Scan to add stock** (Products > the box icon): scan an item, enter quantity, cost, optional supplier and expiry, save, scan the next one. A code that is not yet in the shop offers **Create new product** (the code is linked, so no label is needed) or **Link to a product**.
 - **Label queue** (Products > the QR icon): products wait here to be printed together, with optional price on the label. Stock-in and new products without a code add themselves to the queue. Filter **No label yet** shows what still needs a QR code.
 - **Expiry dates** on stock, with an "expired or expiring soon" list, product tags and a warning when selling.
