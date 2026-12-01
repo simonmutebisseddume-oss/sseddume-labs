@@ -33,7 +33,7 @@ jobs:
             echo "FIX: delete those loose files, then upload the lib folder from the zip by dragging the folder itself."
             exit 1
           fi
-          for f in pubspec.yaml lib/main.dart lib/core/util.dart lib/core/strings.dart lib/data/models.dart lib/data/repo.dart lib/data/db.dart lib/ui/common.dart lib/ui/sell_screen.dart lib/ui/products_screen.dart tool/patch_android.py; do
+          for f in pubspec.yaml lib/main.dart lib/core/util.dart lib/core/strings.dart lib/data/models.dart lib/data/repo.dart lib/data/db.dart lib/ui/common.dart lib/ui/sell_screen.dart lib/ui/products_screen.dart lib/cloud/sync_engine.dart lib/data/sync_repo.dart tool/patch_android.py; do
             if [ ! -f "$f" ]; then
               echo "::error::Missing file: $f. The folders in the repo must match the zip exactly."
               exit 1
@@ -61,8 +61,13 @@ jobs:
           flutter analyze lib --no-fatal-infos --no-fatal-warnings 2>&1 | tee build.log
 
       - name: Build release APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          flutter build apk --release --no-shrink --build-number ${{ github.run_number }} 2>&1 | tee -a build.log
+          flutter build apk --release --no-shrink --build-number ${{ github.run_number }} \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" 2>&1 | tee -a build.log
 
       - name: Show the real error (runs only if the build failed)
         if: failure()
