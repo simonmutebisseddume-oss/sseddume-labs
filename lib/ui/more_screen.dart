@@ -10,200 +10,6 @@ import 'cloud_screens.dart';
 import 'expenses_screen.dart';
 import 'suppliers_screen.dart';
 
-const String kInstallerPassword = r'Kyamuganga@1';
-
-class GeneratedShopLicence {
-  final String code;
-  final String sourceText;
-  final int owners;
-  final int shops;
-  final int workersPerShop;
-  final int totalWorkers;
-
-  const GeneratedShopLicence({
-    required this.code,
-    required this.sourceText,
-    required this.owners,
-    required this.shops,
-    required this.workersPerShop,
-    required this.totalWorkers,
-  });
-
-  String get summary =>
-      'Shops: $shops · Owners: $owners · Workers/shop: $workersPerShop · Total workers: $totalWorkers';
-}
-
-GeneratedShopLicence generateShopLicenceFromText(String rawInput) {
-  final cleaned = rawInput
-      .toLowerCase()
-      .replaceAllMapped(RegExp(r'\b(one|two|three|four|five|six|seven|eight|nine|ten)\b'), (m) {
-    const words = {
-      'one': '1',
-      'two': '2',
-      'three': '3',
-      'four': '4',
-      'five': '5',
-      'six': '6',
-      'seven': '7',
-      'eight': '8',
-      'nine': '9',
-      'ten': '10',
-    };
-    return words[m.group(0)]!;
-  });
-
-  int? findCount(String nounPattern) {
-    final before = RegExp('(\\d+)\\s+(?:[a-z]+\\s+){0,2}?$nounPattern').firstMatch(cleaned);
-    if (before != null) return int.tryParse(before.group(1)!);
-    final after = RegExp('$nounPattern\\s*(?:of|:|-)?\\s*(\\d+)').firstMatch(cleaned);
-    if (after != null) return int.tryParse(after.group(1)!);
-    return null;
-  }
-
-  final owners = (findCount('owners?') ?? 1).clamp(1, 999);
-  final shops = (findCount('shops?') ?? 1).clamp(1, 999);
-  final perShopMatch = RegExp(r'(\d+)\s+workers?\s+per\s+shop').firstMatch(cleaned);
-  final rawWorkers = perShopMatch != null
-      ? int.tryParse(perShopMatch.group(1)!)
-      : findCount('workers?');
-
-  final workersPerShop = (rawWorkers ?? 2).clamp(1, 9999);
-  final totalWorkers = perShopMatch != null ? shops * workersPerShop : workersPerShop;
-
-  final seed = '${rawInput.trim()}|$owners|$shops|$workersPerShop|$totalWorkers';
-  var hash = 0x811c9dc5;
-  for (final codeUnit in seed.codeUnits) {
-    hash ^= codeUnit;
-    hash = (hash * 0x01000193) & 0xffffffff;
-  }
-  final suffix = hash.toRadixString(36).toUpperCase().padLeft(7, '0');
-  final code = 'SDL-$shops-$owners-$totalWorkers-${suffix.substring(suffix.length - 6)}';
-
-  return GeneratedShopLicence(
-    code: code,
-    sourceText: rawInput.trim(),
-    owners: owners,
-    shops: shops,
-    workersPerShop: workersPerShop,
-    totalWorkers: totalWorkers,
-  );
-}
-
-Future<void> showShopLicenceDialog(BuildContext context) async {
-  final pwCtl = TextEditingController();
-  final specCtl = TextEditingController(text: '1 owner two shops 5 workers per shop');
-  bool unlocked = false;
-  String? errorText;
-  GeneratedShopLicence? generated;
-
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: const Text('Shop Licence Setup'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (!unlocked) ...[
-                TextField(
-                  controller: pwCtl,
-                  obscureText: true,
-                  autofocus: true,
-                  decoration: deco('Installer Password'),
-                ),
-                if (errorText != null) ...[
-                  const SizedBox(height: 8),
-                  Text(errorText!, style: const TextStyle(color: kDebt)),
-                ],
-              ] else ...[
-                TextField(
-                  controller: specCtl,
-                  autofocus: true,
-                  maxLines: 2,
-                  decoration: deco(
-                    'Licence in plain words',
-                    hint: 'e.g. 1 owner two shops 5 workers per shop',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.tonal(
-                  onPressed: () {
-                    final text = specCtl.text.trim();
-                    if (text.isEmpty) {
-                      setS(() => errorText = 'Enter licence details in plain words.');
-                      return;
-                    }
-                    setS(() {
-                      errorText = null;
-                      generated = generateShopLicenceFromText(text);
-                    });
-                  },
-                  child: const Text('Auto-Generate Licence'),
-                ),
-                if (errorText != null) ...[
-                  const SizedBox(height: 8),
-                  Text(errorText!, style: const TextStyle(color: kDebt)),
-                ],
-                if (generated != null) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: panel(ctx),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SelectableText(
-                          generated!.code,
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(generated!.summary),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.tr('cancel'))),
-          if (!unlocked)
-            FilledButton(
-              onPressed: () {
-                if (pwCtl.text.trim() == kInstallerPassword) {
-                  setS(() {
-                    unlocked = true;
-                    errorText = null;
-                  });
-                } else {
-                  setS(() => errorText = 'Wrong installer password.');
-                }
-              },
-              child: const Text('Unlock'),
-            )
-          else
-            FilledButton(
-              onPressed: generated == null
-                  ? null
-                  : () {
-                      toast(context, 'Generated: ${generated!.code}');
-                      Navigator.pop(ctx);
-                    },
-              child: Text(ctx.tr('save')),
-            ),
-        ],
-      ),
-    ),
-  );
-}
-
 class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
 
@@ -268,11 +74,6 @@ class MoreScreen extends StatelessWidget {
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
         ),
         ListTile(
-          leading: const Icon(Icons.verified_user),
-          title: const Text('Shop Licence'),
-          onTap: () => showShopLicenceDialog(context),
-        ),
-        ListTile(
           leading: const Icon(Icons.logout),
           title: Text(t('logout')),
           onTap: () async {
@@ -312,6 +113,7 @@ Future<void> _changePassword(BuildContext context) async {
   }
   try {
     if (cloud) {
+      // the cloud holds the real password: change it there first, then refresh this phone's remembered copy
       await CloudAuth.changePassword(oldPw.text, newPw.text);
       await SyncRepo.rememberPassword(context.me.id, newPw.text);
     } else {
@@ -323,6 +125,7 @@ Future<void> _changePassword(BuildContext context) async {
   }
 }
 
+/// Owner-only: who did what and when (sales voids, price edits, stock counts, logins of the team...).
 class AuditScreen extends StatefulWidget {
   const AuditScreen({super.key});
   @override
@@ -330,7 +133,7 @@ class AuditScreen extends StatefulWidget {
 }
 
 class _AuditScreenState extends State<AuditScreen> {
-  List> _rows = [];
+  List<Map<String, Object?>> _rows = [];
 
   @override
   void initState() {
@@ -602,6 +405,7 @@ class _TeamScreenState extends State<TeamScreen> {
     }
   }
 
+  /// A worker made before the shop went to the cloud needs a cloud account (set a password once).
   Future<void> _enroll(AppUser u) async {
     final pw = await askText(context, context.tr('new_cloud_password'), label: context.tr('password'));
     if (pw == null || !mounted) return;
@@ -653,6 +457,7 @@ class _TeamScreenState extends State<TeamScreen> {
     if (what == 'pw') await _reset(u);
   }
 
+  /// Tick exactly what this worker may do. "Role default" goes back to the role's standard permissions.
   Future<void> _permissions(AppUser u) async {
     final start = u.custom ?? Perm.values.where((p) => can(u.role, p)).toSet();
     final sel = <Perm>{...start.where(kEditablePerms.contains)};
