@@ -13,9 +13,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -25,20 +25,81 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Refuse a secret key in the app
+        env:
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, base64, json, sys
+          k = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+          bad = k.startswith("sb_secret_")
+          if k.count(".") == 2:
+              try:
+                  p = k.split(".")[1]
+                  p += "=" * (-len(p) % 4)
+                  bad = bad or json.loads(base64.urlsafe_b64decode(p)).get("role") == "service_role"
+              except Exception:
+                  pass
+          if bad:
+              print("::error::SUPABASE_ANON_KEY holds a SECRET (service) key. Anyone can extract it from the APK. Put the PUBLISHABLE / anon key there instead, and rotate the secret key in Supabase.")
+              sys.exit(1)
+          print("Key check passed (public key only)")
+          PY
+
       - name: Check the repo layout
         run: |
           stray=$(find . -maxdepth 1 -name '*.dart' -printf '%f ' 2>/dev/null || true)
           if [ -n "$stray" ]; then
-            echo "::error::Dart files are sitting in the TOP LEVEL of the repo, but they belong inside lib/ (lib/ui, lib/core, lib/data): $stray"
+            echo "::error::Dart files are sitting in the TOP LEVEL of the repo, but they belong inside lib/ (lib/ui, lib/core, lib/data, lib/cloud): $stray"
             echo "FIX: delete those loose files, then upload the lib folder from the zip by dragging the folder itself."
             exit 1
           fi
-          for f in pubspec.yaml lib/main.dart lib/core/util.dart lib/core/strings.dart lib/data/models.dart lib/data/repo.dart lib/data/db.dart lib/ui/common.dart lib/ui/sell_screen.dart lib/ui/products_screen.dart lib/cloud/sync_engine.dart lib/data/sync_repo.dart tool/patch_android.py; do
-            if [ ! -f "$f" ]; then
-              echo "::error::Missing file: $f. The folders in the repo must match the zip exactly."
-              exit 1
-            fi
+          missing=""
+          for f in lib/cloud/cloud_auth.dart \
+            lib/cloud/cloud_config.dart \
+            lib/cloud/sync_engine.dart \
+            lib/cloud/sync_tables.dart \
+            lib/core/app_state.dart \
+            lib/core/labels.dart \
+            lib/core/receipt.dart \
+            lib/core/report_pdf.dart \
+            lib/core/strings.dart \
+            lib/core/util.dart \
+            lib/data/db.dart \
+            lib/data/models.dart \
+            lib/data/repo.dart \
+            lib/data/sync_repo.dart \
+            lib/main.dart \
+            lib/ui/auth_screens.dart \
+            lib/ui/cash_close_screen.dart \
+            lib/ui/cloud_screens.dart \
+            lib/ui/common.dart \
+            lib/ui/customers_screen.dart \
+            lib/ui/expenses_screen.dart \
+            lib/ui/home_shell.dart \
+            lib/ui/label_actions.dart \
+            lib/ui/labels_screen.dart \
+            lib/ui/more_screen.dart \
+            lib/ui/orders_screen.dart \
+            lib/ui/product_form.dart \
+            lib/ui/products_screen.dart \
+            lib/ui/receipt_view.dart \
+            lib/ui/reports_screen.dart \
+            lib/ui/sales_screen.dart \
+            lib/ui/scan_page.dart \
+            lib/ui/sell_screen.dart \
+            lib/ui/suppliers_screen.dart \
+            pubspec.yaml \
+            tool/patch_android.py \
+            tool/icons/mipmap-mdpi/ic_launcher.png \
+            tool/icons/mipmap-xxxhdpi/ic_launcher_foreground.png; do
+            if [ ! -f "$f" ]; then missing="$missing $f"; fi
           done
+          if [ -n "$missing" ]; then
+            echo "::error::These files are missing from the repo:$missing"
+            echo "FIX: open the zip, and upload the WHOLE lib folder (drag the folder itself, not the files inside it). New folders such as lib/cloud are often skipped when files are dragged one by one."
+            exit 1
+          fi
           echo "Repo layout looks right"
 
       - name: Create Android platform files
