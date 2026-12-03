@@ -4,6 +4,7 @@ import '../core/util.dart';
 import '../data/models.dart';
 import '../data/repo.dart';
 import 'common.dart';
+import 'cloud_screens.dart';
 import 'customers_screen.dart';
 import 'products_screen.dart';
 import 'receipt_view.dart';
@@ -223,6 +224,10 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   Future<void> _completeSale(List<SaleLine> lines, CheckoutResult res, {required bool clearCart}) async {
+    if (context.app.licenseBlocked) {
+      toast(context, context.tr('cloud_license_blocked'));
+      return;
+    }
     final total = lines.fold<int>(0, (s, l) => s + l.total);
     final paid = res.payments.fold<int>(0, (s, p) => s + p.amount);
     try {
@@ -262,6 +267,7 @@ class _SellScreenState extends State<SellScreen> {
       appBar: AppBar(
         title: Text(t('sell')),
         actions: [
+          const SyncBadge(),
           IconButton(
             tooltip: t('receipts'),
             icon: const Icon(Icons.receipt_long),

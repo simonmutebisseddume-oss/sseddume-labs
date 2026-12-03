@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import '../core/util.dart';
 import '../data/models.dart';
 import '../data/repo.dart';
+import '../data/sync_repo.dart';
 import 'common.dart';
+import '../cloud/cloud_auth.dart';
 import 'cash_close_screen.dart';
+import 'cloud_screens.dart';
 import 'expenses_screen.dart';
 import 'suppliers_screen.dart';
 
@@ -22,6 +25,7 @@ class MoreScreen extends StatelessWidget {
           title: Text(me.displayName),
           subtitle: Text('@${me.username} · ${t('role_${me.role.name}')}'),
         ),
+        const SyncTile(),
         const Divider(),
         if (me.has(Perm.closeCash))
           ListTile(
@@ -46,6 +50,12 @@ class MoreScreen extends StatelessWidget {
             leading: const Icon(Icons.groups),
             title: Text(t('team')),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TeamScreen())),
+          ),
+        if (me.role == Role.owner && context.app.cloudLinked)
+          ListTile(
+            leading: const Icon(Icons.phone_android),
+            title: Text(t('devices')),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DevicesScreen())),
           ),
         if (me.has(Perm.team))
           ListTile(
@@ -96,12 +106,19 @@ Future<void> _changePassword(BuildContext context) async {
     ),
   );
   if (ok != true || !context.mounted) return;
-  if (newPw.text.length < 4) {
-    toast(context, context.tr('pw_short'));
+  final cloud = context.app.cloudLinked;
+  if (newPw.text.length < (cloud ? 6 : 4)) {
+    toast(context, context.tr(cloud ? 'pw_short_cloud' : 'pw_short'));
     return;
   }
   try {
-    await Repo.changePassword(context.me, oldPw.text, newPw.text);
+    if (cloud) {
+      // the cloud holds the real password: change it there first, then refresh this phone's remembered copy
+      await CloudAuth.changePassword(oldPw.text, newPw.text);
+      await SyncRepo.rememberPassword(context.me.id, newPw.text);
+    } else {
+      await Repo.changePassword(context.me, oldPw.text, newPw.text);
+    }
     if (context.mounted) toast(context, context.tr('saved'));
   } catch (e) {
     if (context.mounted) toast(context, errMsg(context, e));
@@ -212,6 +229,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
         ]),
+        if (isOwner && app.cloudAvailable) ...[
+          const SizedBox(height: 24),
+          Text(t('cloud_title')),
+          const SizedBox(height: 8),
+          if (app.cloudLinked)
+            const ShopCodeTile()
+          else
+            FilledButton.icon(
+              onPressed: () => showConnectCloud(context),
+              icon: const Icon(Icons.cloud_upload),
+              label: Padding(padding: const EdgeInsets.all(10), child: Text(t('cloud_connect'))),
+            ),
+        ],
         if (isOwner) ...[
           const SizedBox(height: 24),
           TextField(controller: _shop, decoration: deco(t('shop_name'))),
@@ -343,6 +373,25 @@ class _TeamScreenState extends State<TeamScreen> {
       toast(context, context.tr('fill_all'));
       return;
     }
+    if (context.app.cloudLinked) {
+      if (pass.text.length < 6) {
+        toast(context, context.tr('pw_short_cloud'));
+        return;
+      }
+      try {
+        await CloudAuth.upsertMember(
+          localId: newId(),
+          username: user.text,
+          displayName: name.text.trim(),
+          role: role.name,
+          password: pass.text,
+        );
+        if (mounted) toast(context, context.tr('saved'));
+      } catch (e) {
+        if (mounted) toast(context, errMsg(context, e));
+      }
+      return;
+    }
     try {
       await Repo.addUser(
         name: name.text.trim(),
@@ -356,7 +405,36 @@ class _TeamScreenState extends State<TeamScreen> {
     }
   }
 
+  /// A worker made before the shop went to the cloud needs a cloud account (set a password once).
+  Future<void> _enroll(AppUser u) async {
+    final pw = await askText(context, context.tr('new_cloud_password'), label: context.tr('password'));
+    if (pw == null || !mounted) return;
+    if (pw.length < 6) {
+      toast(context, context.tr('pw_short_cloud'));
+      return;
+    }
+    try {
+      await CloudAuth.upsertMember(
+        localId: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        role: u.role.name,
+        password: pw,
+        active: u.active,
+        setPerms: u.custom != null,
+        perms: u.custom,
+      );
+      if (mounted) toast(context, context.tr('saved'));
+    } catch (e) {
+      if (mounted) toast(context, errMsg(context, e));
+    }
+  }
+
   Future<void> _options(AppUser u) async {
+    if (context.app.cloudLinked && !u.cloud) {
+      await _enroll(u);
+      return;
+    }
     final what = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -417,7 +495,11 @@ class _TeamScreenState extends State<TeamScreen> {
     );
     if (res == null || !mounted) return;
     try {
-      await Repo.setUserPerms(u, res is Set<Perm> ? res : null, context.me);
+      if (context.app.cloudLinked) {
+        await CloudAuth.upsertMember(localId: u.id, setPerms: true, perms: res is Set<Perm> ? res : null);
+      } else {
+        await Repo.setUserPerms(u, res is Set<Perm> ? res : null, context.me);
+      }
       if (mounted) toast(context, context.tr('saved'));
     } catch (e) {
       if (mounted) toast(context, errMsg(context, e));
@@ -427,6 +509,19 @@ class _TeamScreenState extends State<TeamScreen> {
   Future<void> _reset(AppUser u) async {
     final pw = await askText(context, context.tr('new_password'), label: context.tr('password'));
     if (pw == null || pw.length < 4 || !mounted) return;
+    if (context.app.cloudLinked) {
+      if (pw.length < 6) {
+        toast(context, context.tr('pw_short_cloud'));
+        return;
+      }
+      try {
+        await CloudAuth.upsertMember(localId: u.id, password: pw);
+        if (mounted) toast(context, context.tr('saved'));
+      } catch (e) {
+        if (mounted) toast(context, errMsg(context, e));
+      }
+      return;
+    }
     await Repo.resetPassword(u, pw, context.me);
     if (mounted) toast(context, context.tr('saved'));
   }
@@ -447,15 +542,19 @@ class _TeamScreenState extends State<TeamScreen> {
           ListTile(
             leading: CircleAvatar(child: Text(u.displayName.isEmpty ? '?' : u.displayName[0].toUpperCase())),
             title: Text(u.displayName),
-            subtitle: Text('@${u.username} · ${t('role_${u.role.name}')}${u.custom != null ? ' · ${t('custom_perms')}' : ''}'),
+            subtitle: Text('@${u.username} · ${t('role_${u.role.name}')}${u.custom != null ? ' · ${t('custom_perms')}' : ''}${context.app.cloudLinked && !u.cloud ? ' · ${t('cloud_no_account')}' : ''}'),
             onTap: u.id == me.id ? null : () => _options(u),
-            trailing: u.role == Role.owner
+            trailing: (u.role == Role.owner || (context.app.cloudLinked && !u.cloud))
                 ? null
                 : Switch(
                     value: u.active,
                     onChanged: (v) async {
                       try {
-                        await Repo.setUserActive(u, v, me);
+                        if (context.app.cloudLinked) {
+                          await CloudAuth.upsertMember(localId: u.id, active: v);
+                        } else {
+                          await Repo.setUserActive(u, v, me);
+                        }
                       } catch (e) {
                         if (context.mounted) toast(context, errMsg(context, e));
                       }

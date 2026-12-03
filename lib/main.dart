@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'cloud/cloud_config.dart';
+import 'ui/cloud_screens.dart';
 import 'core/app_state.dart';
 import 'ui/auth_screens.dart';
 import 'ui/common.dart';
@@ -24,6 +27,14 @@ Future<void> main() async {
             ),
           ),
         );
+  }
+  if (CloudConfig.configured) {
+    try {
+      await Supabase.initialize(url: CloudConfig.url, anonKey: CloudConfig.anonKey);
+      CloudConfig.ready = true;
+    } catch (_) {
+      CloudConfig.ready = false; // the app still works on this phone alone
+    }
   }
   final state = AppState();
   await state.init();
@@ -63,7 +74,7 @@ class SseddumeApp extends StatelessWidget {
       home: !s.ready
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : s.needsSetup
-              ? const SetupScreen()
+              ? ((s.cloudAvailable && !s.localChosen) ? const WelcomeScreen() : const SetupScreen())
               : s.user == null
                   ? const LoginScreen()
                   : const HomeShell(),

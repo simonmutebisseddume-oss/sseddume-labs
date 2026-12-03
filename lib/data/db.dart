@@ -1,5 +1,6 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import '../cloud/sync_tables.dart';
 
 /// Local database with numbered migrations.
 ///
@@ -8,7 +9,7 @@ import 'package:sqflite/sqflite.dart';
 /// phone in place without losing data.
 class AppDb {
   static Database? _db;
-  static const int _latest = 4;
+  static const int _latest = 5;
 
   static Future<Database> get() async {
     if (_db != null) return _db!;
@@ -32,7 +33,7 @@ class AppDb {
 
   // Money = whole UGX. Quantities = whole smallest units (g / ml / pc).
   // Stock is never stored as a number: it is the SUM of stock_moves (a ledger).
-  static const Map<int, List<String>> _migrations = {
+  static final Map<int, List<String>> _migrations = {
     1: [
       'CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)',
       '''CREATE TABLE users(
@@ -115,5 +116,26 @@ class AppDb {
         id TEXT PRIMARY KEY, expected INTEGER NOT NULL, counted INTEGER NOT NULL,
         variance INTEGER NOT NULL, note TEXT, user_id TEXT NOT NULL, created_at INTEGER NOT NULL)''',
     ],
+    // v5: cloud sync. Every change to a shared table is noted in sync_outbox (only once the shop is
+    //     connected to the cloud), and a phone's own list of people can be marked as cloud accounts.
+    5: _syncMigration(),
   };
+
+  static List<String> _syncMigration() {
+    const ms = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+    const cond = "EXISTS (SELECT 1 FROM settings WHERE k='cloud_shop') AND NOT EXISTS (SELECT 1 FROM settings WHERE k='sync_applying')";
+    final out = <String>[
+      'ALTER TABLE users ADD COLUMN cloud INTEGER NOT NULL DEFAULT 0',
+      'CREATE TABLE sync_outbox(tbl TEXT NOT NULL, row_id TEXT NOT NULL, op TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (tbl, row_id))',
+    ];
+    kSyncTables.forEach((t, k) {
+      out.add("CREATE TRIGGER trg_${t}_i AFTER INSERT ON $t WHEN $cond BEGIN INSERT OR REPLACE INTO sync_outbox(tbl,row_id,op,ts) VALUES('$t', NEW.$k, 'u', $ms); END");
+      out.add("CREATE TRIGGER trg_${t}_u AFTER UPDATE ON $t WHEN $cond BEGIN INSERT OR REPLACE INTO sync_outbox(tbl,row_id,op,ts) VALUES('$t', NEW.$k, 'u', $ms); END");
+      out.add("CREATE TRIGGER trg_${t}_d AFTER DELETE ON $t WHEN $cond BEGIN INSERT OR REPLACE INTO sync_outbox(tbl,row_id,op,ts) VALUES('$t', OLD.$k, 'd', $ms); END");
+    });
+    final keys = kSyncedSettings.map((e) => "'$e'").join(',');
+    out.add("CREATE TRIGGER trg_settings_i AFTER INSERT ON settings WHEN NEW.k IN ($keys) AND $cond BEGIN INSERT OR REPLACE INTO sync_outbox(tbl,row_id,op,ts) VALUES('settings', NEW.k, 'u', $ms); END");
+    out.add("CREATE TRIGGER trg_settings_u AFTER UPDATE ON settings WHEN NEW.k IN ($keys) AND $cond BEGIN INSERT OR REPLACE INTO sync_outbox(tbl,row_id,op,ts) VALUES('settings', NEW.k, 'u', $ms); END");
+    return out;
+  }
 }

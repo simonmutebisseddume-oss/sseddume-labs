@@ -71,6 +71,7 @@ class Repo {
         role: roleFrom(r['role'] as String),
         active: (r['active'] as int) == 1,
         custom: _parsePerms(r['perms']),
+        cloud: (r['cloud'] as int?) == 1,
       );
 
   /// Owner sets exactly what one worker may do. Pass null to go back to the role's defaults.
@@ -94,29 +95,33 @@ class Repo {
     required String name,
     required String username,
     required String password,
+    String? id,
+    bool cloud = false,
   }) async {
     final db = await AppDb.get();
-    final id = newId();
+    final id0 = id ?? newId();
     final salt = newSalt();
     final now = nowMs();
     await db.insert('users', {
-      'id': id,
+      'id': id0,
       'username': username.trim().toLowerCase(),
       'display_name': name,
       'role': Role.owner.name,
       'salt': salt,
       'pass_hash': hashPassword(password, salt),
       'active': 1,
+      'cloud': cloud ? 1 : 0,
       'created_at': now,
       'updated_at': now,
     });
     await setSetting('shop_name', shop);
     return AppUser(
-      id: id,
+      id: id0,
       username: username.trim().toLowerCase(),
       displayName: name,
       role: Role.owner,
       active: true,
+      cloud: cloud,
     );
   }
 

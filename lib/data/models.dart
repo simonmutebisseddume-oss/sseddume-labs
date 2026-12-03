@@ -82,6 +82,9 @@ class AppUser {
 
   /// null = use the role's default permissions; otherwise exactly these permissions.
   final Set<Perm>? custom;
+
+  /// This person has a cloud account (can log in on any phone of the shop).
+  final bool cloud;
   const AppUser({
     required this.id,
     required this.username,
@@ -89,6 +92,7 @@ class AppUser {
     required this.role,
     required this.active,
     this.custom,
+    this.cloud = false,
   });
 
   bool has(Perm p) {

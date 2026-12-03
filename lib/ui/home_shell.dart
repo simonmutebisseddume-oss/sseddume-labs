@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/app_state.dart';
 import '../data/models.dart';
+import 'cloud_screens.dart';
 import 'common.dart';
 import 'customers_screen.dart';
 import 'more_screen.dart';
@@ -40,7 +41,10 @@ class _HomeShellState extends State<HomeShell> {
     ];
     final idx = _i.clamp(0, tabs.length - 1).toInt();
     return Scaffold(
-      body: IndexedStack(index: idx, children: [for (final tab in tabs) tab.page]),
+      body: Column(children: [
+        const LicenseBanner(),
+        Expanded(child: IndexedStack(index: idx, children: [for (final tab in tabs) tab.page])),
+      ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: idx,
         labelBehavior: tabs.length > 5

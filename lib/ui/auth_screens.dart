@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'cloud_screens.dart';
 import 'common.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -93,45 +94,84 @@ class _SetupScreenState extends State<SetupScreen> {
 }
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  /// true when a phone joins an existing shop: also asks for the shop code.
+  final bool join;
+  const LoginScreen({super.key, this.join = false});
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final _code = TextEditingController();
   final _user = TextEditingController();
   final _pass = TextEditingController();
   bool _busy = false;
 
   @override
   void dispose() {
+    _code.dispose();
     _user.dispose();
     _pass.dispose();
     super.dispose();
   }
 
   Future<void> _go() async {
+    if (_busy) return;
+    if (widget.join && _code.text.trim().isEmpty) {
+      toast(context, context.tr('fill_all'));
+      return;
+    }
     setState(() => _busy = true);
-    final ok = await context.app.login(_user.text, _pass.text);
-    if (!mounted) return;
-    if (!ok) {
-      setState(() => _busy = false);
-      toast(context, context.tr('bad_login'));
+    try {
+      final ok = await context.app.login(_user.text, _pass.text, shopCodeInput: widget.join ? _code.text : null);
+      if (!mounted) return;
+      if (!ok) {
+        setState(() => _busy = false);
+        toast(context, context.tr('bad_login'));
+        return;
+      }
+      if (widget.join) Navigator.of(context).popUntil((r) => r.isFirst);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _busy = false);
+        toast(context, errMsg(context, e));
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final app = context.app;
     return Scaffold(
+      appBar: widget.join ? AppBar() : null,
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
           const Align(alignment: Alignment.centerRight, child: LangChips()),
-          const SizedBox(height: 40),
+          SizedBox(height: widget.join ? 8 : 40),
           const Brand(),
           const SizedBox(height: 8),
-          Center(child: Text(context.app.shopName)),
-          const SizedBox(height: 32),
+          Center(child: Text(app.shopName)),
+          if (!widget.join && app.cloudLinked && app.shopCode.isNotEmpty)
+            Center(child: Text('${t('shop_code')}: ${app.shopCode}', style: TextStyle(color: Theme.of(context).hintColor))),
+          const SizedBox(height: 28),
+          if (app.loginNotice != null) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: Colors.orange.withAlpha(40), borderRadius: BorderRadius.circular(10)),
+              child: Text(t(app.loginNotice!)),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (widget.join) ...[
+            TextField(
+              controller: _code,
+              autocorrect: false,
+              textCapitalization: TextCapitalization.characters,
+              decoration: deco(t('shop_code'), icon: Icons.storefront),
+            ),
+            const SizedBox(height: 12),
+          ],
           TextField(
             controller: _user,
             autocorrect: false,
@@ -147,8 +187,13 @@ class _LoginScreenState extends State<LoginScreen> {
           const SizedBox(height: 20),
           FilledButton(
             onPressed: _busy ? null : _go,
-            child: Padding(padding: const EdgeInsets.all(12), child: Text(t('login'))),
+            child: Padding(padding: const EdgeInsets.all(12), child: Text(_busy ? '...' : t('login'))),
           ),
+          if (app.cloudAvailable)
+            TextButton(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecoverOwnerScreen())),
+              child: Text(t('recover_owner')),
+            ),
         ]),
       ),
     );

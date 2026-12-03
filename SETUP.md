@@ -1,6 +1,32 @@
-# Sseddume Labs: setup guide (build 0.6)
+# Sseddume Labs: setup guide (build 0.7)
 
 The step-by-step GitHub sheet (which file goes where, in what order) is the "Sseddume Labs: GitHub direction sheet" document.
+
+## What is new in 0.7: TUKOLE-level security (read this first)
+Full list in `SECURITY.md`. In short: the server now decides who may do what, checks every record a phone uploads, throttles logins, enforces licences and phone limits, and no secret key is needed anywhere.
+
+### Upgrade steps (existing shops keep everything: shop code, usernames, passwords, permissions, records)
+1. **Supabase > SQL Editor > New query**: paste all of `server/01_secure_backend.sql` > **Run**. (Safe to run twice. It migrates your v0.6 shops automatically and locks the old open tables.)
+2. Set the **installer password** (long and private). Run this with your own password:
+   `update sl.config set installer_hash = extensions.crypt('PUT-A-LONG-NEW-PASSWORD-HERE', extensions.gen_salt('bf', 12)) where id = 'MAIN';`
+3. Your old shops already have a licence called `MIG-<SHOP CODE>` (PRO_6 plan, 10 workers, 12 phones). New shops need one: `insert into sl.licenses (license_key, plan) values ('SSL-S01', 'STARTER_3');`
+4. Supabase dashboard: **delete the Edge Function `team-admin`** and the secret `ACTIVATION_CODE`; under Authentication > Providers > Email switch **off** "Allow new users to sign up".
+5. GitHub: check the secret `SUPABASE_ANON_KEY` is the **publishable / anon** key (the build now stops with an error if it is a secret key). Upload this whole project over the old one, wait for the green build, install the new APK **over** the old app (do not uninstall).
+6. On each phone, log in once **with internet** (shop code + username + password as before). This creates the secure session. Until then the phone keeps working and keeps its unsent changes.
+
+Do step 1 and 5 close together: an old 0.6 app cannot sync after step 1 (its changes wait safely on the phone until it is updated to 0.7).
+
+### New screens
+* **More > Phones and licence** (owner): licence, plan, expiry, worker/phone limits, the phones using seats, remove a lost phone.
+* **Owner forgot password** (welcome and login screens): licence key + installer password + new password.
+* **Change my password** now really changes the cloud password (in 0.6 it only changed it on that phone).
+* **New shop / connect to cloud** now ask for the **licence key** and **installer password** instead of the old activation code.
+* A banner and paused selling appear if the licence is suspended or expired.
+
+### Notes
+* Passwords: at least 6 characters; easy ones (123456, password, the username) are refused.
+* Luganda and Kiswahili screens show the new security messages in English until translated.
+* Keep the SQL (`server/`) file for your records; the old `02_team_admin.ts` is gone on purpose.
 
 ## Updating from an earlier build (no data loss)
 1. Unzip this project and upload **all of its contents** to the same repo on `main` (Add file > Upload files), overwriting the old files. Keep the same repo and the same four secrets.
@@ -49,7 +75,6 @@ Open the failed run in **Actions**. A step named **"Show the real error"** now a
 - Fixes: a crash when a worker closed Settings, stale search/report results, duplicate units.
 
 ## Known limits
-- Data is stored on each phone only (no sync yet). Uninstalling the app erases it. Treat this build as a pilot on one phone per shop.
-- Worker accounts exist only on the phone where the owner made them until sync arrives. There is no password recovery for the owner yet.
-- Not built yet: sync between phones, live MTN/Airtel collection, Windows version.
+- Phone-only (not connected) shops keep data on that phone only; uninstalling erases it. Connect the shop to the cloud for shared data and backup.
+- Not built yet: live MTN/Airtel collection, Windows version.
 - The Luganda text is a first draft and needs a native speaker's review (`lib/core/strings.dart`).

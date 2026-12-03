@@ -7,6 +7,8 @@
    scanner dies with "Attempt to invoke virtual method ... on a null object reference".
 4. FAILS THE BUILD if the camera permission or the keep rules are missing, so a broken scanner
    can never be shipped by accident.
+5. Security hardening (v0.7): switches Android backup OFF (the shop database and session cannot be copied
+   out with a USB/adb backup) and forbids plain-http traffic. FAILS THE BUILD if either is missing.
 """
 import pathlib
 import re
@@ -26,7 +28,21 @@ if "android.permission.CAMERA" not in text:
     text = text.replace("<application", perms + "    <application", 1)
 
 text = re.sub(r'android:label="[^"]*"', 'android:label="Sseddume Labs"', text, count=1)
+# v0.7 hardening: no Android backup of app data, no cleartext http
+if 'android:allowBackup' in text:
+    text = re.sub(r'android:allowBackup="[^"]*"', 'android:allowBackup="false"', text, count=1)
+else:
+    text = text.replace("<application", '<application android:allowBackup="false"', 1)
+if 'android:usesCleartextTraffic' in text:
+    text = re.sub(r'android:usesCleartextTraffic="[^"]*"', 'android:usesCleartextTraffic="false"', text, count=1)
+else:
+    text = text.replace("<application", '<application android:usesCleartextTraffic="false"', 1)
 manifest.write_text(text, encoding="utf-8")
+
+_m = manifest.read_text(encoding="utf-8")
+if 'android:allowBackup="false"' not in _m or 'android:usesCleartextTraffic="false"' not in _m:
+    print("ERROR: security hardening (allowBackup / cleartext) could not be applied to AndroidManifest.xml")
+    sys.exit(1)
 
 if "android.permission.CAMERA" not in manifest.read_text(encoding="utf-8"):
     print("ERROR: CAMERA permission missing from AndroidManifest.xml")
