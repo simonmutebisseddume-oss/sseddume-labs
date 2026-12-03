@@ -5,6 +5,30 @@ import '../data/repo.dart';
 import '../data/sync_repo.dart';
 import 'cloud_config.dart';
 
+/// Result from calling `sl_create_plain_licence` on Supabase.
+class PlainLicenceResult {
+  final String primaryKey;
+  final List<String> allKeys;
+  final int shops;
+  final int workersPerShop;
+  final int totalWorkers;
+  final int maxDevicesPerShop;
+  final String plan;
+
+  const PlainLicenceResult({
+    required this.primaryKey,
+    required this.allKeys,
+    required this.shops,
+    required this.workersPerShop,
+    required this.totalWorkers,
+    required this.maxDevicesPerShop,
+    required this.plan,
+  });
+
+  String get summary =>
+      '$primaryKey · $plan · $workersPerShop workers/shop · $maxDevicesPerShop phones/shop';
+}
+
 /// What a successful sign-in, shop activation or owner recovery gives back.
 class CloudLogin {
   final String token;
@@ -12,7 +36,7 @@ class CloudLogin {
   final String shopCode;
   final String shopName;
   final String localId;
-  final List<Map<String, dynamic>> members;
+  final List> members;
   final Map<String, dynamic> me;
   const CloudLogin({
     required this.token,
@@ -69,7 +93,7 @@ class CloudAuth {
   }
 
   /// Calls one server function. Throws [AppError] with a translation key on any failure.
-  static Future<Map<String, dynamic>> rpc(String fn, Map<String, Object?> params, {bool needToken = true}) async {
+  static Future> rpc(String fn, Map<String, Object?> params, {bool needToken = true}) async {
     var p = params;
     if (needToken) {
       final t = await token();
@@ -98,6 +122,37 @@ class CloudAuth {
     } catch (e) {
       throw AppError(looksOffline('$e') ? 'cloud_offline' : 'cloud_failed');
     }
+  }
+
+  /// Generates licence(s) on Supabase from plain English using the installer password.
+  static Future<PlainLicenceResult> createPlainLicence({
+    required String installerPassword,
+    required String plainText,
+    String? licenseKey,
+    int? daysValid,
+  }) async {
+    final m = await rpc(
+      'sl_create_plain_licence',
+      {
+        'p_installer_password': installerPassword,
+        'p_plain_text': plainText.trim(),
+        'p_license_key': (licenseKey == null || licenseKey.trim().isEmpty) ? null : licenseKey.trim(),
+        'p_days_valid': daysValid,
+      },
+      needToken: false,
+    );
+    final rawKeys = (m['license_keys'] as List?) ?? const [];
+    final keys = rawKeys.map((e) => '$e').where((s) => s.isNotEmpty).toList();
+    if (keys.isEmpty) throw const AppError('cloud_failed');
+    return PlainLicenceResult(
+      primaryKey: keys.first,
+      allKeys: keys,
+      shops: (m['shops'] as num?)?.toInt() ?? 1,
+      workersPerShop: (m['workers_per_shop'] as num?)?.toInt() ?? 2,
+      totalWorkers: (m['total_workers'] as num?)?.toInt() ?? 2,
+      maxDevicesPerShop: (m['max_devices_per_shop'] as num?)?.toInt() ?? 3,
+      plan: '${m['plan'] ?? 'STARTER_3'}',
+    );
   }
 
   static CloudLogin _login(Map<String, dynamic> m) {
@@ -198,7 +253,7 @@ class CloudAuth {
   }
 
   /// Owner only: the shop's phones and licence.
-  static Future<Map<String, dynamic>> devices() => rpc('sl_list_devices', {});
+  static Future> devices() => rpc('sl_list_devices', {});
 
   /// Owner only: free a phone seat (that phone is signed out).
   static Future<void> removeDevice(String deviceId) async {
