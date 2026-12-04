@@ -138,8 +138,7 @@ class _SetupScreenState extends State<SetupScreen> {
               controller: _plainSpec,
               maxLines: 2,
               decoration: deco(
-                'Licence in plain English',
-                hint: 'e.g. 1 owner two shops 5 workers per shop',
+                'Licence in plain English (e.g. 1 owner two shops 5 workers per shop)',
                 icon: Icons.description,
               ),
             ),
