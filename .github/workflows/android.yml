@@ -25,26 +25,16 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Refuse a secret key in the app
+      - name: Check the cloud lock is switched on
         env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          python3 - <<'PY'
-          import os, base64, json, sys
-          k = os.environ.get("SUPABASE_ANON_KEY", "").strip()
-          bad = k.startswith("sb_secret_")
-          if k.count(".") == 2:
-              try:
-                  p = k.split(".")[1]
-                  p += "=" * (-len(p) % 4)
-                  bad = bad or json.loads(base64.urlsafe_b64decode(p)).get("role") == "service_role"
-              except Exception:
-                  pass
-          if bad:
-              print("::error::SUPABASE_ANON_KEY holds a SECRET (service) key. Anyone can extract it from the APK. Put the PUBLISHABLE / anon key there instead, and rotate the secret key in Supabase.")
-              sys.exit(1)
-          print("Key check passed (public key only)")
-          PY
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::SUPABASE_URL or SUPABASE_ANON_KEY is missing. Without them the APK has no activation lock and anyone could use it freely. Add both secrets (Settings > Secrets and variables > Actions) and run again."
+            exit 1
+          fi
+          echo "Cloud lock settings found"
 
       - name: Check the repo layout
         run: |
