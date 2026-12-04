@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../core/util.dart';
 import '../data/models.dart';
 import '../data/repo.dart';
-import '../data/sync_repo.dart';
 import 'common.dart';
 import '../cloud/cloud_auth.dart';
 import 'cash_close_screen.dart';
@@ -50,12 +49,6 @@ class MoreScreen extends StatelessWidget {
             leading: const Icon(Icons.groups),
             title: Text(t('team')),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TeamScreen())),
-          ),
-        if (me.role == Role.owner && context.app.cloudLinked)
-          ListTile(
-            leading: const Icon(Icons.phone_android),
-            title: Text(t('devices')),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DevicesScreen())),
           ),
         if (me.has(Perm.team))
           ListTile(
@@ -106,19 +99,12 @@ Future<void> _changePassword(BuildContext context) async {
     ),
   );
   if (ok != true || !context.mounted) return;
-  final cloud = context.app.cloudLinked;
-  if (newPw.text.length < (cloud ? 6 : 4)) {
-    toast(context, context.tr(cloud ? 'pw_short_cloud' : 'pw_short'));
+  if (newPw.text.length < 4) {
+    toast(context, context.tr('pw_short'));
     return;
   }
   try {
-    if (cloud) {
-      // the cloud holds the real password: change it there first, then refresh this phone's remembered copy
-      await CloudAuth.changePassword(oldPw.text, newPw.text);
-      await SyncRepo.rememberPassword(context.me.id, newPw.text);
-    } else {
-      await Repo.changePassword(context.me, oldPw.text, newPw.text);
-    }
+    await Repo.changePassword(context.me, oldPw.text, newPw.text);
     if (context.mounted) toast(context, context.tr('saved'));
   } catch (e) {
     if (context.mounted) toast(context, errMsg(context, e));
@@ -299,7 +285,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ],
-        const SizedBox(height: 32),
+        const SizedBox(height: 24),
+        const SupportCard(),
+        const SizedBox(height: 24),
         Text(t('about_text'), style: TextStyle(color: Theme.of(context).hintColor)),
       ]),
     );

@@ -1,32 +1,23 @@
-# Sseddume Labs: setup guide (build 0.7)
+# Sseddume Labs: setup guide (build 0.9)
 
-The step-by-step GitHub sheet (which file goes where, in what order) is the "Sseddume Labs: GitHub direction sheet" document.
+## What is new in 0.9
+- **Licences from plain words.** On the Create-shop screen: type the installer password, then the plan in words (`1 owner 2 workers`, `owner and 5 staff, 8 phones, 1 year`) and tap **Make licence**. The key fills in by itself (or just leave it empty and it is made when you tap Create). Phones default to owner + workers; add "N phones" to change it; add "N months/years" to set an end date.
+- **Official SSEDDUME LABS logo** (the website's hexagon mark) is in the app, on the sign-in screens and as the phone's launcher icon.
+- **Support line** (WhatsApp +256 702 925 555 and the Channel, same as the website) is on the welcome and sign-in screens, in More, and in the licence messages.
 
-## What is new in 0.7: TUKOLE-level security (read this first)
-Full list in `SECURITY.md`. In short: the server now decides who may do what, checks every record a phone uploads, throttles logins, enforces licences and phone limits, and no secret key is needed anywhere.
-
-### Upgrade steps (existing shops keep everything: shop code, usernames, passwords, permissions, records)
-1. **Supabase > SQL Editor > New query**: paste all of `server/01_secure_backend.sql` > **Run**. (Safe to run twice. It migrates your v0.6 shops automatically and locks the old open tables.)
-2. Set the **installer password** (long and private). Run this with your own password:
-   `update sl.config set installer_hash = extensions.crypt('PUT-A-LONG-NEW-PASSWORD-HERE', extensions.gen_salt('bf', 12)) where id = 'MAIN';`
-3. Your old shops already have a licence called `MIG-<SHOP CODE>` (PRO_6 plan, 10 workers, 12 phones). New shops need one: `insert into sl.licenses (license_key, plan) values ('SSL-S01', 'STARTER_3');`
-4. Supabase dashboard: **delete the Edge Function `team-admin`** and the secret `ACTIVATION_CODE`; under Authentication > Providers > Email switch **off** "Allow new users to sign up".
-5. GitHub: check the secret `SUPABASE_ANON_KEY` is the **publishable / anon** key (the build now stops with an error if it is a secret key). Upload this whole project over the old one, wait for the green build, install the new APK **over** the old app (do not uninstall).
-6. On each phone, log in once **with internet** (shop code + username + password as before). This creates the secure session. Until then the phone keeps working and keeps its unsent changes.
-
-Do step 1 and 5 close together: an old 0.6 app cannot sync after step 1 (its changes wait safely on the phone until it is updated to 0.7).
-
-### New screens
-* **More > Phones and licence** (owner): licence, plan, expiry, worker/phone limits, the phones using seats, remove a lost phone.
-* **Owner forgot password** (welcome and login screens): licence key + installer password + new password.
-* **Change my password** now really changes the cloud password (in 0.6 it only changed it on that phone).
-* **New shop / connect to cloud** now ask for the **licence key** and **installer password** instead of the old activation code.
-* A banner and paused selling appear if the licence is suspended or expired.
-
-### Notes
-* Passwords: at least 6 characters; easy ones (123456, password, the username) are refused.
-* Luganda and Kiswahili screens show the new security messages in English until translated.
-* Keep the SQL (`server/`) file for your records; the old `02_team_admin.ts` is gone on purpose.
+## What is new in 0.8: licences + installer password (copied from TUKOLE v10)
+Nobody can create a business unless they have **both** a licence key you made **and** your installer master password. The server checks them, so a phone cannot fake it.
+- **Installer master password:** only you know it. It is stored hashed in the database and can never be read back. Set it with `select public.set_installer_password('...');` (see the bottom of `server/03_licenses.sql`).
+- **Licence key per customer:** you insert one row per customer. One licence = one business. A plan sets the limits: **STARTER_3** = owner + 2 workers on 3 phones, **PRO_6** = owner + 5 workers on 6 phones.
+- **Suspend / expire / renew:** one line of SQL. A business whose licence is blocked can no longer sync, and its workers cannot sign in on new phones.
+- **Phone seats:** each phone that signs in takes a seat for 14 days since last use. An extra phone is refused (the owner is always allowed).
+- **Installer recovery** (on the sign-in screen): licence key + installer password sets a new owner password. Use it for a forgotten password or a new owner phone.
+- **Wrong tries are limited:** 8 per licence key, 8 per phone address and 30 overall, per 15 minutes.
+- **"Use on this phone only" is removed.** Every new business is a licensed cloud business. Phones that already have a phone-only shop keep working, and the owner can connect it to the cloud (More > Connect to cloud) with a licence key + the installer password.
+- Shops that already existed get a `LEGACY-<shop code>` licence (Pro plan) automatically, so nobody is locked out. Change or suspend it like any other.
+- The build still stops if `SUPABASE_URL` / `SUPABASE_ANON_KEY` are missing.
+- **To update:** run `server/03_licenses.sql`, re-deploy `server/02_team_admin.ts` (Verify JWT stays OFF; the `ACTIVATION_CODE` secret is no longer used), set the installer password, create licences, upload the project, install the new APK over the old one.
+- Honest limits: a phone that is already signed in keeps its local data and can keep selling offline after a suspension (sync stops). Seats are recorded when a phone signs in, so a modified app could skip the phone-limit check, but it cannot get past the licence check, because that is in the database.
 
 ## Updating from an earlier build (no data loss)
 1. Unzip this project and upload **all of its contents** to the same repo on `main` (Add file > Upload files), overwriting the old files. Keep the same repo and the same four secrets.
@@ -75,6 +66,7 @@ Open the failed run in **Actions**. A step named **"Show the real error"** now a
 - Fixes: a crash when a worker closed Settings, stale search/report results, duplicate units.
 
 ## Known limits
-- Phone-only (not connected) shops keep data on that phone only; uninstalling erases it. Connect the shop to the cloud for shared data and backup.
-- Not built yet: live MTN/Airtel collection, Windows version.
+- Data is stored on each phone only (no sync yet). Uninstalling the app erases it. Treat this build as a pilot on one phone per shop.
+- Worker accounts exist only on the phone where the owner made them until sync arrives. There is no password recovery for the owner yet.
+- Not built yet: sync between phones, live MTN/Airtel collection, Windows version.
 - The Luganda text is a first draft and needs a native speaker's review (`lib/core/strings.dart`).

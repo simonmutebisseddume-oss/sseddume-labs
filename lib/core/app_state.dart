@@ -23,15 +23,6 @@ class AppState extends ChangeNotifier {
   String themeColor = 'green';
   AppUser? user;
 
-  /// Shown on the login screen once (for example "your session ended").
-  String? loginNotice;
-
-  /// Licence state sent by the server (the shop's plan, expiry, and whether selling is paused).
-  bool licenseBlocked = false;
-  String licensePlan = '';
-  DateTime? licenseExpires;
-  String? licenseKey; // owner only
-
   /// The build contains cloud settings and the cloud client started.
   bool get cloudAvailable => CloudConfig.ready;
 
@@ -51,17 +42,13 @@ class AppState extends ChangeNotifier {
       final u = await Repo.userById(uid);
       if (u != null && u.active) user = u;
     }
-    if (cloudLinked && user != null && (await CloudAuth.token()) == null) {
-      // An older build (or an expired session): sign in once with internet to get a secure server session.
-      user = null;
-      await Repo.setSetting('session_user', null);
-    }
-    CloudAuth.onSessionLost = sessionLost;
     Sync.i.onRemote = reloadShared;
-    Sync.i.onMe = applyMe;
     ready = true;
     notifyListeners();
-    if (cloudLinked && user != null) Sync.i.start();
+    if (cloudLinked && user != null) {
+      Sync.i.start();
+      CloudAuth.registerDeviceQuiet(); // keeps this phone's seat fresh
+    }
   }
 
   /// Shared settings or people changed on another phone.
@@ -112,56 +99,64 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Adopt a successful server login: remember the session, the shop and the people, and keep a
-  /// local copy of the password so the phone can let people in for a while without internet.
-  Future<void> _adopt(CloudLogin r, {required String password}) async {
-    await Repo.setSetting('cloud_token', r.token);
-    await Repo.setSetting('cloud_shop', r.shopId);
-    await Repo.setSetting('cloud_shop_code', r.shopCode);
-    await Repo.setSetting('cloud_last_ok', '${nowMs()}');
-    await SyncRepo.applyMembers(r.members);
-    await SyncRepo.rememberPassword(r.localId, password);
-    cloudLinked = true;
-    shopCode = r.shopCode;
-    if (shopName.isEmpty) shopName = r.shopName;
-    await applyMe(r.me);
+  Future<({String key, int workers, int devices, String? expires})> issueLicense({
+    required String installer,
+    required String planText,
+  }) =>
+      CloudAuth.issueLicense(installer: installer, planText: planText);
+
+  /// Uses the typed licence key, or makes one from the plan in words when the key was left empty.
+  Future<String> _licenseFor(String licenseKey, String installer, String planText) async {
+    if (licenseKey.trim().isNotEmpty) return licenseKey.trim();
+    if (planText.trim().isEmpty || installer.isEmpty) throw const AppError('fill_all');
+    return (await CloudAuth.issueLicense(installer: installer, planText: planText)).key;
   }
 
-  /// New shop in the cloud. Needs the licence key and installer password and an internet connection.
-  Future<void> completeCloudSetup({
+  /// New shop in the cloud. Needs the installer password and a licence key (or a plan in words), and internet.
+  /// Returns the licence key that was used (shown to the owner once, so it can be written down).
+  Future<String> completeCloudSetup({
     required String licenseKey,
-    required String installerPassword,
+    String planText = '',
+    required String installer,
     required String shop,
     required String name,
     required String username,
     required String password,
   }) async {
+    if (password.length < 6) throw const AppError('pw_short_cloud');
+    final lk = await _licenseFor(licenseKey, installer, planText);
     final localId = newId();
     final r = await CloudAuth.createShop(
-      licenseKey: licenseKey,
-      installerPassword: installerPassword,
+      licenseKey: lk,
+      installer: installer,
       shopName: shop,
       displayName: name,
       username: username,
       password: password,
       localId: localId,
     );
+    await CloudAuth.signIn(r.code, username, password);
+    await CloudAuth.registerDeviceQuiet();
+    await Repo.setSetting('cloud_shop', r.id);
+    await Repo.setSetting('cloud_shop_code', r.code);
     final u = await Repo.createOwner(
         shop: shop, name: name, username: username, password: password, id: localId, cloud: true);
+    cloudLinked = true;
+    shopCode = r.code;
     shopName = shop;
-    await _adopt(r, password: password);
     needsSetup = false;
-    loginNotice = null;
     user = u;
     await Repo.setSetting('session_user', u.id);
     notifyListeners();
     Sync.i.start();
+    return lk;
   }
 
   /// Connect an existing local shop to the cloud: nothing is lost, everything is uploaded.
   Future<void> connectToCloud({
     required String licenseKey,
-    required String installerPassword,
+    String planText = '',
+    required String installer,
     required String currentPassword,
     required String newPassword,
   }) async {
@@ -169,80 +164,64 @@ class AppState extends ChangeNotifier {
     if (u == null || u.role != Role.owner) throw const AppError('cloud_not_allowed');
     if (newPassword.length < 6) throw const AppError('pw_short_cloud');
     if (!await SyncRepo.verifyPassword(u.id, currentPassword)) throw const AppError('bad_old_password');
+    final lk = await _licenseFor(licenseKey, installer, planText);
     final r = await CloudAuth.createShop(
-      licenseKey: licenseKey,
-      installerPassword: installerPassword,
+      licenseKey: lk,
+      installer: installer,
       shopName: shopName,
       displayName: u.displayName,
       username: u.username,
       password: newPassword,
       localId: u.id,
     );
-    await _adopt(r, password: newPassword);
+    await CloudAuth.signIn(r.code, u.username, newPassword);
+    await CloudAuth.registerDeviceQuiet();
+    await Repo.setSetting('cloud_shop', r.id);
+    await Repo.setSetting('cloud_shop_code', r.code);
+    await SyncRepo.rememberPassword(u.id, newPassword);
     await SyncRepo.markCloud(u.id);
     await SyncRepo.enqueueAll();
+    cloudLinked = true;
+    shopCode = r.code;
     final fresh = await Repo.userById(u.id);
     if (fresh != null) user = fresh;
     notifyListeners();
     Sync.i.start();
   }
 
-  /// The owner forgot the password: licence key + installer password + a new password.
-  Future<void> recoverOwner({
-    required String licenseKey,
-    required String installerPassword,
-    required String newPassword,
-  }) async {
-    final r = await CloudAuth.recoverOwner(
-      licenseKey: licenseKey,
-      installerPassword: installerPassword,
-      newPassword: newPassword,
-    );
-    await _adopt(r, password: newPassword);
-    final u = await Repo.userById(r.localId);
-    if (u == null) throw const AppError('cloud_failed');
-    needsSetup = false;
-    loginNotice = null;
-    user = u;
-    await Repo.setSetting('session_user', u.id);
-    notifyListeners();
-    Sync.i.start();
-  }
-
-  Future<bool> _offlineAllowed() async {
-    final last = int.tryParse(await Repo.getSetting('cloud_last_ok') ?? '');
-    if (last == null) return false;
-    return nowMs() - last <= CloudConfig.offlineGraceDays * 86400000;
-  }
-
   /// Log in. With the cloud: shop code + username + password (the phone remembers the shop afterwards).
-  /// Without internet a phone that already belongs to the shop falls back to the remembered password,
-  /// but only for [CloudConfig.offlineGraceDays] days after the server last confirmed the account.
+  /// Without internet a phone that already belongs to the shop falls back to the remembered password.
+  /// Installer recovery: sets a new owner password (licence key + installer password), then signs the owner in.
+  Future<bool> recoverOwner({required String licenseKey, required String installer, required String newPassword}) async {
+    if (newPassword.length < 6) throw const AppError('pw_short_cloud');
+    final r = await CloudAuth.recoverOwner(licenseKey: licenseKey, installer: installer, newPassword: newPassword);
+    return login(r.username, newPassword, shopCodeInput: r.code);
+  }
+
   Future<bool> login(String username, String password, {String? shopCodeInput}) async {
     final code = cloudLinked ? shopCode : (shopCodeInput ?? '').trim().toUpperCase();
     if (cloudAvailable && code.isNotEmpty) {
       try {
-        final r = await CloudAuth.signIn(code, username, password);
-        await _adopt(r, password: password);
-        final u = await Repo.userById(r.localId);
+        final localId = await CloudAuth.joinLogin(code, username, password);
+        await SyncRepo.rememberPassword(localId, password);
+        final u = await Repo.userById(localId);
         if (u == null) throw const AppError('cloud_failed');
+        cloudLinked = true;
+        shopCode = code;
         needsSetup = false;
-        loginNotice = null;
         user = u;
         await Repo.setSetting('session_user', u.id);
         notifyListeners();
         Sync.i.start();
         return true;
       } on AppError catch (e) {
-        if (e.key == 'cloud_invalid_credentials') return false;
+        if (e.key == 'bad_login') return false;
         if (e.key != 'cloud_offline' || !cloudLinked) rethrow;
-        // linked phone without internet: the remembered password works only for a limited time
-        if (!await _offlineAllowed()) throw const AppError('cloud_offline_expired');
+        // linked phone without internet: use the remembered password below
       }
     }
     final u = await Repo.login(username, password);
     if (u == null) return false;
-    loginNotice = null;
     user = u;
     await Repo.setSetting('session_user', u.id);
     notifyListeners();
@@ -262,44 +241,6 @@ class AppState extends ChangeNotifier {
       await CloudAuth.signOut();
     }
     notifyListeners();
-  }
-
-  /// The server ended this session (password changed, account switched off, phone removed...).
-  /// Everything on the phone stays; the person signs in again.
-  Future<void> sessionLost() async {
-    if (user == null) return;
-    user = null;
-    loginNotice = 'cloud_session_invalid';
-    await Repo.setSetting('session_user', null);
-    await CloudAuth.clearToken();
-    await Sync.i.stop();
-    notifyListeners();
-  }
-
-  /// Licence information from the server. Only changes are announced to the screens.
-  Future<void> applyMe(Map<String, dynamic> me) async {
-    final l = me['license'];
-    if (l is! Map) return;
-    var changed = false;
-    if (l.containsKey('blocked')) {
-      final b = l['blocked'] == true;
-      if (b != licenseBlocked) {
-        licenseBlocked = b;
-        changed = true;
-      }
-    }
-    if (l.containsKey('plan')) {
-      final plan = '${l['plan'] ?? ''}';
-      final exp = l['expiresAt'] == null ? null : DateTime.tryParse('${l['expiresAt']}');
-      final key = l['key'] == null ? null : '${l['key']}';
-      if (plan != licensePlan || exp != licenseExpires || key != licenseKey) {
-        licensePlan = plan;
-        licenseExpires = exp;
-        licenseKey = key;
-        changed = true;
-      }
-    }
-    if (changed) notifyListeners();
   }
 
   Future<void> setLang(String l) async {

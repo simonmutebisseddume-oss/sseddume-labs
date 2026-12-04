@@ -1,70 +1,16 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../core/util.dart';
 import '../data/models.dart';
 import '../data/repo.dart';
 import '../data/sync_repo.dart';
 import 'cloud_config.dart';
 
-/// Result from calling `sl_create_plain_licence` on Supabase.
-class PlainLicenceResult {
-  final String primaryKey;
-  final List<String> allKeys;
-  final int shops;
-  final int workersPerShop;
-  final int totalWorkers;
-  final int maxDevicesPerShop;
-  final String plan;
-
-  const PlainLicenceResult({
-    required this.primaryKey,
-    required this.allKeys,
-    required this.shops,
-    required this.workersPerShop,
-    required this.totalWorkers,
-    required this.maxDevicesPerShop,
-    required this.plan,
-  });
-
-  String get summary =>
-      '$primaryKey · $plan · $workersPerShop workers/shop · $maxDevicesPerShop phones/shop';
-}
-
-/// What a successful sign-in, shop activation or owner recovery gives back.
-class CloudLogin {
-  final String token;
-  final String shopId;
-  final String shopCode;
-  final String shopName;
-  final String localId;
-  final List> members;
-  final Map<String, dynamic> me;
-  const CloudLogin({
-    required this.token,
-    required this.shopId,
-    required this.shopCode,
-    required this.shopName,
-    required this.localId,
-    required this.members,
-    required this.me,
-  });
-}
-
-/// Talking to the cloud about people and sessions.
-///
-/// The phone never touches a table. It calls server functions (sl_*) with a private session token;
-/// the server decides who the caller really is and what they may do. Passwords are checked and
-/// stored (bcrypt) only on the server.
+/// Talking to the cloud about people: creating a shop, logging in, adding and changing workers.
 class CloudAuth {
   static SupabaseClient get _sb => Supabase.instance.client;
 
-  /// Called when the server says the session is no longer valid (password changed, account switched off,
-  /// signed in elsewhere, licence or device removed). The app then asks the person to sign in again.
-  static Future<void> Function()? onSessionLost;
-
-  static int _stamp = 0;
-
-  static Future<String?> token() => Repo.getSetting('cloud_token');
-  static Future<void> clearToken() => Repo.setSetting('cloud_token', null);
+  /// Workers type shop code + username + password. The cloud sees a made-up address for each person.
+  static String email(String username, String shopCode) =>
+      '${username.trim().toLowerCase()}@${shopCode.trim().toLowerCase()}.sseddume.app';
 
   static bool looksOffline(String raw) {
     final s = raw.toLowerCase();
@@ -78,186 +24,180 @@ class CloudAuth {
         s.contains('clientexception');
   }
 
-  /// Server error code (INVALID_CREDENTIALS) -> translation key (cloud_invalid_credentials).
-  static String errKey(String code) => 'cloud_${code.trim().toLowerCase()}';
-
-  static final RegExp _codeRe = RegExp(r'^[A-Z_]{3,40}$');
-
-  /// Remember the last time the server confirmed us (used to limit offline logins).
-  static void _touch() {
-    final now = nowMs();
-    if (now - _stamp > 60000) {
-      _stamp = now;
-      Repo.setSetting('cloud_last_ok', '$now');
+  static String _errKey(String code) {
+    switch (code) {
+      case 'bad_installer_password':
+        return 'cloud_bad_installer';
+      case 'invalid_license':
+        return 'cloud_invalid_license';
+      case 'license_suspended':
+        return 'cloud_license_suspended';
+      case 'license_expired':
+        return 'cloud_license_expired';
+      case 'license_used':
+        return 'cloud_license_used';
+      case 'not_claimed':
+        return 'cloud_not_claimed';
+      case 'plan_unclear':
+        return 'cloud_plan_unclear';
+      case 'plan_one_owner':
+        return 'cloud_plan_one_owner';
+      case 'plan_too_big':
+        return 'cloud_plan_too_big';
+      case 'license_blocked':
+        return 'cloud_license_blocked';
+      case 'device_limit':
+        return 'cloud_device_limit';
+      case 'worker_limit':
+        return 'cloud_worker_limit';
+      case 'username_taken':
+        return 'cloud_username_taken';
+      case 'too_many_attempts':
+        return 'cloud_too_many';
+      case 'bad_input':
+        return 'cloud_bad_input';
+      case 'not_allowed':
+        return 'cloud_not_allowed';
+      default:
+        return 'cloud_failed';
     }
   }
 
-  /// Calls one server function. Throws [AppError] with a translation key on any failure.
-  static Future> rpc(String fn, Map<String, Object?> params, {bool needToken = true}) async {
-    var p = params;
-    if (needToken) {
-      final t = await token();
-      if (t == null) throw const AppError('cloud_session_invalid');
-      p = {'p_token': t, ...params};
-    }
+  static Future<Map<String, dynamic>> _call(Map<String, Object?> body) async {
     try {
-      final res = await _sb.rpc(fn, params: p).timeout(const Duration(seconds: 40));
-      if (res is! Map) throw const AppError('cloud_failed');
-      final m = Map<String, dynamic>.from(res);
-      if (m['ok'] == false) throw AppError(errKey('${m['error']}'));
-      _touch();
-      return m;
+      final res = await _sb.functions.invoke('team-admin', body: body);
+      final data = res.data;
+      if (data is Map) {
+        if (data['error'] != null) throw AppError(_errKey('${data['error']}'));
+        return Map<String, dynamic>.from(data);
+      }
+      throw const AppError('cloud_failed');
     } on AppError {
       rethrow;
-    } on PostgrestException catch (e) {
-      final code = e.message.trim().toUpperCase();
-      if (code == 'SESSION_INVALID') {
-        await clearToken();
-        final f = onSessionLost;
-        if (f != null) await f();
-        throw const AppError('cloud_session_invalid');
-      }
-      if (_codeRe.hasMatch(code)) throw AppError(errKey(code));
-      throw AppError(looksOffline('$e') ? 'cloud_offline' : 'cloud_failed');
     } catch (e) {
       throw AppError(looksOffline('$e') ? 'cloud_offline' : 'cloud_failed');
     }
   }
 
-  /// Generates licence(s) on Supabase from plain English using the installer password.
-  static Future<PlainLicenceResult> createPlainLicence({
-    required String installerPassword,
-    required String plainText,
-    String? licenseKey,
-    int? daysValid,
-  }) async {
-    final m = await rpc(
-      'sl_create_plain_licence',
-      {
-        'p_installer_password': installerPassword,
-        'p_plain_text': plainText.trim(),
-        'p_license_key': (licenseKey == null || licenseKey.trim().isEmpty) ? null : licenseKey.trim(),
-        'p_days_valid': daysValid,
-      },
-      needToken: false,
-    );
-    final rawKeys = (m['license_keys'] as List?) ?? const [];
-    final keys = rawKeys.map((e) => '$e').where((s) => s.isNotEmpty).toList();
-    if (keys.isEmpty) throw const AppError('cloud_failed');
-    return PlainLicenceResult(
-      primaryKey: keys.first,
-      allKeys: keys,
-      shops: (m['shops'] as num?)?.toInt() ?? 1,
-      workersPerShop: (m['workers_per_shop'] as num?)?.toInt() ?? 2,
-      totalWorkers: (m['total_workers'] as num?)?.toInt() ?? 2,
-      maxDevicesPerShop: (m['max_devices_per_shop'] as num?)?.toInt() ?? 3,
-      plan: '${m['plan'] ?? 'STARTER_3'}',
-    );
-  }
-
-  static CloudLogin _login(Map<String, dynamic> m) {
-    final me = Map<String, dynamic>.from(m['me'] as Map);
-    final shop = Map<String, dynamic>.from(me['shop'] as Map);
-    final acc = Map<String, dynamic>.from(me['account'] as Map);
-    final members = (m['members'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-    return CloudLogin(
-      token: '${m['token']}',
-      shopId: '${shop['id']}',
-      shopCode: '${shop['code']}',
-      shopName: '${shop['name']}',
-      localId: '${acc['localId']}',
-      members: members,
-      me: me,
-    );
-  }
-
-  /// Creates the shop and its owner in the cloud. Needs the licence key and the installer password
-  /// you gave the shop's installer (this phone, once).
-  static Future<CloudLogin> createShop({
+  /// Creates the shop and its owner account in the cloud. Needs the licence key you made for the shop
+  /// AND your installer password. One licence = one shop.
+  static Future<({String id, String code})> createShop({
     required String licenseKey,
-    required String installerPassword,
+    required String installer,
     required String shopName,
     required String displayName,
     required String username,
     required String password,
     required String localId,
   }) async {
-    final m = await rpc(
-      'sl_activate_shop',
-      {
-        'p_license_key': licenseKey.trim(),
-        'p_installer_password': installerPassword,
-        'p_shop_name': shopName,
-        'p_owner_name': displayName,
-        'p_owner_username': username.trim().toLowerCase(),
-        'p_owner_password': password,
-        'p_local_id': localId,
-        'p_device_id': await SyncRepo.deviceId(),
-        'p_app_version': kAppVersion,
-      },
-      needToken: false,
-    );
-    return _login(m);
+    final r = await _call({
+      'action': 'create_shop',
+      'license_key': licenseKey.trim(),
+      'installer_password': installer,
+      'shop_name': shopName,
+      'display_name': displayName,
+      'username': username.trim().toLowerCase(),
+      'password': password,
+      'local_id': localId,
+    });
+    return (id: '${r['shop_id']}', code: '${r['shop_code']}');
   }
 
-  /// Log in with shop code + username + password. Throws [AppError]('cloud_invalid_credentials') if wrong.
-  static Future<CloudLogin> signIn(String shopCode, String username, String password) async {
-    final m = await rpc(
-      'sl_login',
-      {
-        'p_shop_code': shopCode.trim().toUpperCase(),
-        'p_username': username.trim().toLowerCase(),
-        'p_password': password,
-        'p_device_id': await SyncRepo.deviceId(),
-        'p_app_version': kAppVersion,
-      },
-      needToken: false,
+  /// Makes a licence key from words like "1 owner 2 workers". Needs the installer password.
+  static Future<({String key, int workers, int devices, String? expires})> issueLicense({
+    required String installer,
+    required String planText,
+  }) async {
+    final r = await _call({'action': 'issue_license', 'installer_password': installer, 'plan_text': planText});
+    return (
+      key: '${r['license_key']}',
+      workers: (r['workers'] as num).toInt(),
+      devices: (r['devices'] as num).toInt(),
+      expires: r['expires_at'] as String?,
     );
-    return _login(m);
   }
 
-  /// The owner forgot the password: licence key + installer password + a new password.
-  static Future<CloudLogin> recoverOwner({
+  /// Installer recovery: new owner password for a shop, using licence key + installer password.
+  static Future<({String username, String code})> recoverOwner({
     required String licenseKey,
-    required String installerPassword,
+    required String installer,
     required String newPassword,
   }) async {
-    final m = await rpc(
-      'sl_recover_owner',
-      {
-        'p_license_key': licenseKey.trim(),
-        'p_installer_password': installerPassword,
-        'p_new_password': newPassword,
-        'p_device_id': await SyncRepo.deviceId(),
-        'p_app_version': kAppVersion,
-      },
-      needToken: false,
-    );
-    return _login(m);
+    final r = await _call({
+      'action': 'recover_owner',
+      'license_key': licenseKey.trim(),
+      'installer_password': installer,
+      'new_password': newPassword,
+    });
+    return (username: '${r['username']}', code: '${r['shop_code']}');
   }
 
-  static Future<void> signOut() async {
-    final t = await token();
-    await clearToken();
-    if (t == null || !CloudConfig.ready) return;
+  /// Tells the server which phone this is. Refused when the licence is blocked or the plan's phones are used up.
+  static Future<void> registerDevice() async {
+    await _call({'action': 'register_device', 'device_id': await SyncRepo.deviceId()});
+  }
+
+  /// Same, but never throws: used to keep the phone's seat fresh.
+  static Future<void> registerDeviceQuiet() async {
     try {
-      await _sb.rpc('sl_logout', params: {'p_token': t}).timeout(const Duration(seconds: 6));
-    } catch (_) {
-      // the session also expires on its own
+      await registerDevice();
+    } catch (_) {}
+  }
+
+  static Future<User> signIn(String shopCode, String username, String password) async {
+    try {
+      final res = await _sb.auth.signInWithPassword(email: email(username, shopCode), password: password);
+      final u = res.user;
+      if (u == null) throw const AppError('bad_login');
+      return u;
+    } on AppError {
+      rethrow;
+    } catch (e) {
+      final s = '$e'.toLowerCase();
+      if (s.contains('invalid login') || s.contains('invalid_credentials') || s.contains('invalid credentials')) {
+        throw const AppError('bad_login');
+      }
+      throw AppError(looksOffline(s) ? 'cloud_offline' : 'cloud_failed');
     }
   }
 
-  /// Change my own password (all my other phones are signed out by the server).
-  static Future<void> changePassword(String oldPw, String newPw) async {
-    await rpc('sl_change_password', {'p_old': oldPw, 'p_new': newPw});
+  /// Log in with shop code + username + password. On a phone that is new to the shop this also
+  /// connects the phone to the shop. Returns the person's local id.
+  static Future<String> joinLogin(String shopCode, String username, String password) async {
+    final u = await signIn(shopCode, username, password);
+    try {
+      final m = await _sb.from('members').select().eq('user_id', u.id).maybeSingle();
+      if (m == null || m['active'] != true) {
+        await _sb.auth.signOut();
+        throw const AppError('cloud_disabled');
+      }
+      try {
+        await registerDevice();
+      } on AppError catch (e) {
+        // Only a real "no" stops the login. Offline or an older server does not.
+        if (e.key == 'cloud_device_limit' || e.key == 'cloud_license_blocked') {
+          await _sb.auth.signOut();
+          rethrow;
+        }
+      }
+      await Repo.setSetting('cloud_shop', '${m['shop_id']}');
+      await Repo.setSetting('cloud_shop_code', shopCode.trim().toUpperCase());
+      await refreshMembers();
+      return '${m['local_id']}';
+    } on AppError {
+      rethrow;
+    } catch (e) {
+      throw AppError(looksOffline('$e') ? 'cloud_offline' : 'cloud_failed');
+    }
   }
 
-  /// Owner only: the shop's phones and licence.
-  static Future> devices() => rpc('sl_list_devices', {});
-
-  /// Owner only: free a phone seat (that phone is signed out).
-  static Future<void> removeDevice(String deviceId) async {
-    await rpc('sl_remove_device', {'p_device_id': deviceId});
+  /// Fetches the shop's people and updates this phone's list. True if something changed.
+  static Future<bool> refreshMembers() async {
+    if (!CloudConfig.ready) return false;
+    final shop = await Repo.getSetting('cloud_shop');
+    if (shop == null) return false;
+    final rows = await _sb.from('members').select().eq('shop_id', shop);
+    return SyncRepo.applyMembers(List<Map<String, dynamic>>.from(rows));
   }
 
   /// Owner only. Add a worker, or change one: pass only what changes.
@@ -272,7 +212,8 @@ class CloudAuth {
     bool setPerms = false,
     Set<Perm>? perms,
   }) async {
-    final body = <String, Object?>{
+    await _call({
+      'action': 'upsert_member',
       'local_id': localId,
       if (username != null) 'username': username.trim().toLowerCase(),
       if (displayName != null) 'display_name': displayName,
@@ -280,13 +221,16 @@ class CloudAuth {
       if (password != null) 'password': password,
       if (active != null) 'active': active,
       if (setPerms) 'perms': perms?.map((p) => p.name).toList(),
-    };
-    final m = await rpc('sl_upsert_member', {'p_body': body});
-    final list = m['members'];
-    if (list is List) {
-      await SyncRepo.applyMembers(list.map((e) => Map<String, dynamic>.from(e as Map)).toList());
-    }
+    });
+    await refreshMembers();
   }
 
-  static bool get hasClient => CloudConfig.ready;
+  static Future<void> signOut() async {
+    if (!CloudConfig.ready) return;
+    try {
+      await _sb.auth.signOut();
+    } catch (_) {}
+  }
+
+  static bool get hasSession => CloudConfig.ready && _sb.auth.currentSession != null;
 }

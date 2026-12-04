@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import '../cloud/cloud_auth.dart';
-import 'cloud_screens.dart';
 import 'common.dart';
+import 'cloud_screens.dart';
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key});
@@ -14,11 +13,6 @@ class _SetupScreenState extends State<SetupScreen> {
   final _name = TextEditingController();
   final _user = TextEditingController();
   final _pass = TextEditingController();
-  final _installerPw = TextEditingController(text: r'Kyamuganga@1');
-  final _plainSpec = TextEditingController(text: '1 owner two shops 5 workers per shop');
-  final _autoLicence = TextEditingController();
-  PlainLicenceResult? _generated;
-  bool _generating = false;
   bool _busy = false;
 
   @override
@@ -27,39 +21,7 @@ class _SetupScreenState extends State<SetupScreen> {
     _name.dispose();
     _user.dispose();
     _pass.dispose();
-    _installerPw.dispose();
-    _plainSpec.dispose();
-    _autoLicence.dispose();
     super.dispose();
-  }
-
-  Future<void> _generateLicence({bool silent = false}) async {
-    if (!CloudAuth.hasClient) return;
-    final pw = _installerPw.text.trim();
-    final spec = _plainSpec.text.trim();
-    if (pw.isEmpty || spec.isEmpty) {
-      if (!silent) toast(context, context.tr('fill_all'));
-      return;
-    }
-    setState(() => _generating = true);
-    try {
-      final res = await CloudAuth.createPlainLicence(
-        installerPassword: pw,
-        plainText: spec,
-      );
-      if (!mounted) return;
-      setState(() {
-        _generated = res;
-        _autoLicence.text = res.primaryKey;
-        _generating = false;
-      });
-      if (!silent) toast(context, 'Licence ready: ${res.primaryKey}');
-    } catch (e) {
-      if (mounted) {
-        setState(() => _generating = false);
-        if (!silent) toast(context, errMsg(context, e));
-      }
-    }
   }
 
   Future<void> _go() async {
@@ -74,14 +36,6 @@ class _SetupScreenState extends State<SetupScreen> {
     }
     setState(() => _busy = true);
     try {
-      if (CloudAuth.hasClient && _autoLicence.text.trim().isEmpty) {
-        await _generateLicence(silent: false);
-        if (!mounted) return;
-        if (_autoLicence.text.trim().isEmpty) {
-          setState(() => _busy = false);
-          return;
-        }
-      }
       await context.app.completeSetup(
         shop: _shop.text.trim(),
         name: _name.text.trim(),
@@ -99,7 +53,6 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final showLicenceBox = CloudAuth.hasClient;
     return Scaffold(
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
@@ -126,47 +79,6 @@ class _SetupScreenState extends State<SetupScreen> {
             obscureText: true,
             decoration: deco(t('password'), icon: Icons.lock),
           ),
-          if (showLicenceBox) ...[
-            const SizedBox(height: 16),
-            TextField(
-              controller: _installerPw,
-              obscureText: true,
-              decoration: deco('Installer Password', icon: Icons.admin_panel_settings),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _plainSpec,
-              maxLines: 2,
-              decoration: deco(
-                'Licence in plain English (e.g. 1 owner two shops 5 workers per shop)',
-                icon: Icons.description,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _autoLicence,
-                    readOnly: true,
-                    decoration: deco('Auto-filled Licence Key', icon: Icons.vpn_key),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.tonal(
-                  onPressed: (_generating || _busy) ? null : () => _generateLicence(silent: false),
-                  child: Text(_generating ? '...' : 'Generate'),
-                ),
-              ],
-            ),
-            if (_generated != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _generated!.summary,
-                style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12),
-              ),
-            ],
-          ],
           const SizedBox(height: 20),
           FilledButton(
             onPressed: _busy ? null : _go,
@@ -243,14 +155,6 @@ class _LoginScreenState extends State<LoginScreen> {
           if (!widget.join && app.cloudLinked && app.shopCode.isNotEmpty)
             Center(child: Text('${t('shop_code')}: ${app.shopCode}', style: TextStyle(color: Theme.of(context).hintColor))),
           const SizedBox(height: 28),
-          if (app.loginNotice != null) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: Colors.orange.withAlpha(40), borderRadius: BorderRadius.circular(10)),
-              child: Text(t(app.loginNotice!)),
-            ),
-            const SizedBox(height: 12),
-          ],
           if (widget.join) ...[
             TextField(
               controller: _code,
@@ -277,11 +181,18 @@ class _LoginScreenState extends State<LoginScreen> {
             onPressed: _busy ? null : _go,
             child: Padding(padding: const EdgeInsets.all(12), child: Text(_busy ? '...' : t('login'))),
           ),
-          if (CloudAuth.hasClient)
+          if (app.cloudAvailable)
             TextButton(
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecoverOwnerScreen())),
+              onPressed: () async {
+                final done = await showRecoverOwner(context);
+                if (done && context.mounted && widget.join) Navigator.of(context).popUntil((r) => r.isFirst);
+              },
               child: Text(t('recover_owner')),
             ),
+          if (app.cloudAvailable) ...[
+            const SizedBox(height: 16),
+            const SupportCard(compact: true),
+          ],
         ]),
       ),
     );

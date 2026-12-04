@@ -224,10 +224,6 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   Future<void> _completeSale(List<SaleLine> lines, CheckoutResult res, {required bool clearCart}) async {
-    if (context.app.licenseBlocked) {
-      toast(context, context.tr('cloud_license_blocked'));
-      return;
-    }
     final total = lines.fold<int>(0, (s, l) => s + l.total);
     final paid = res.payments.fold<int>(0, (s, p) => s + p.amount);
     try {

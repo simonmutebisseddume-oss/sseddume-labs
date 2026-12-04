@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -145,23 +146,151 @@ class LangChips extends StatelessWidget {
   }
 }
 
+/// SSEDDUME LABS official mark (same drawing as the website logo).
+class SseddumeMark extends StatelessWidget {
+  final double size;
+  const SseddumeMark({super.key, this.size = 72});
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(width: size, height: size, child: CustomPaint(painter: _MarkPainter()));
+}
+
+class _MarkPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / 64;
+    Offset o(double x, double y) => Offset(x * k, y * k);
+    final tl = Offset.zero, br = Offset(size.width, size.height);
+    final blue = ui.Gradient.linear(tl, br, const [Color(0xFF9DB8FF), Color(0xFF2962FF)]);
+
+    final hex = Path()
+      ..moveTo(32 * k, 3 * k)
+      ..lineTo(57 * k, 17.5 * k)
+      ..lineTo(57 * k, 46.5 * k)
+      ..lineTo(32 * k, 61 * k)
+      ..lineTo(7 * k, 46.5 * k)
+      ..lineTo(7 * k, 17.5 * k)
+      ..close();
+    canvas.drawPath(
+        hex, Paint()..shader = ui.Gradient.linear(tl, br, const [Color(0xFF1B2A66), Color(0xFF070B18)]));
+    Paint stroke(double w, {Shader? shader, Color? color}) => Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * k
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..shader = shader
+      ..color = color ?? const Color(0xFFFFFFFF);
+    canvas.drawPath(hex, stroke(2, shader: blue));
+
+    final brackets = Path()
+      ..moveTo(21 * k, 24 * k)
+      ..lineTo(13 * k, 32 * k)
+      ..lineTo(21 * k, 40 * k)
+      ..moveTo(43 * k, 24 * k)
+      ..lineTo(51 * k, 32 * k)
+      ..lineTo(43 * k, 40 * k);
+    canvas.drawPath(brackets, stroke(4, shader: blue));
+
+    final s = Path()
+      ..moveTo(36 * k, 23 * k)
+      ..lineTo(29 * k, 23 * k)
+      ..lineTo(26 * k, 27.5 * k)
+      ..lineTo(29 * k, 32 * k)
+      ..lineTo(35 * k, 32 * k)
+      ..lineTo(38 * k, 36.5 * k)
+      ..lineTo(35 * k, 41 * k)
+      ..lineTo(28 * k, 41 * k);
+    canvas.drawPath(s, stroke(3.5));
+
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromPoints(o(28, 46), o(36, 48.5)), Radius.circular(k)),
+        Paint()..color = const Color(0xFF5B8CFF));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class Brand extends StatelessWidget {
   const Brand({super.key});
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Column(children: [
-      Container(
-        width: 72,
-        height: 72,
-        decoration: BoxDecoration(color: kBrand, borderRadius: BorderRadius.circular(20)),
-        alignment: Alignment.center,
-        child: const Text('S',
-            style: TextStyle(color: kTurmeric, fontSize: 40, fontWeight: FontWeight.w800)),
-      ),
+      const SseddumeMark(size: 84),
       const SizedBox(height: 12),
-      const Text('Sseddume Labs',
-          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: kGreen)),
+      Text.rich(
+        TextSpan(children: [
+          TextSpan(text: 'SSEDDUME ', style: TextStyle(color: theme.colorScheme.onSurface)),
+          const TextSpan(text: 'LABS', style: TextStyle(color: Color(0xFF5B8CFF))),
+        ]),
+        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: 3),
+      ),
+      const SizedBox(height: 4),
+      Text('Imagine it. We give it life.', style: TextStyle(fontSize: 13, color: theme.hintColor)),
     ]);
+  }
+}
+
+const String kSupportPhone = '+256 702 925 555';
+const String kSupportWa = '256702925555';
+const String kChannelUrl = 'https://whatsapp.com/channel/0029Vb9BjcPDp2Q3q6Pr3Q0s';
+
+Future<void> _open(String url) async {
+  try {
+    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  } catch (_) {}
+}
+
+/// Support line, same as the SSEDDUME LABS website: WhatsApp number + Channel.
+class SupportCard extends StatelessWidget {
+  /// compact = a small footer (sign-in screens); otherwise a full card (More screen).
+  final bool compact;
+  const SupportCard({super.key, this.compact = false});
+
+  void _chat(BuildContext context) => _open(
+      'https://wa.me/$kSupportWa?text=${Uri.encodeComponent('Hello SSEDDUME LABS, I need support with the app. [ref: sseddume-app]')}');
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tr;
+    final hint = Theme.of(context).hintColor;
+    if (compact) {
+      return Column(children: [
+        Text(t('support_need'), style: TextStyle(color: hint)),
+        TextButton.icon(
+          onPressed: () => _chat(context),
+          icon: const Icon(Icons.chat),
+          label: Text('WhatsApp $kSupportPhone'),
+        ),
+        TextButton(onPressed: () => _open(kChannelUrl), child: Text(t('support_channel'))),
+      ]);
+    }
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const SseddumeMark(size: 32),
+            const SizedBox(width: 10),
+            Text(t('support_title'), style: Theme.of(context).textTheme.titleMedium),
+          ]),
+          const SizedBox(height: 8),
+          Text(t('support_hint'), style: TextStyle(color: hint)),
+          const SizedBox(height: 4),
+          Text('WhatsApp $kSupportPhone', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(
+              onPressed: () => _chat(context),
+              icon: const Icon(Icons.chat),
+              label: Text(t('support_chat')),
+            ),
+            OutlinedButton(onPressed: () => _open(kChannelUrl), child: Text(t('support_channel'))),
+          ]),
+        ]),
+      ),
+    );
   }
 }
 

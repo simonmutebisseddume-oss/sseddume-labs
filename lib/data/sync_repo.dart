@@ -80,7 +80,7 @@ class SyncRepo {
 
   /// Apply changes received from the cloud. Returns true if anything on this phone changed.
   /// A change that this phone made more recently stays; it will win when it is sent.
-  static Future<bool> applyRemote(List<Map<String, dynamic>> rows, {required String device, bool includeOwn = false}) async {
+  static Future<bool> applyRemote(List<Map<String, dynamic>> rows, {required String device}) async {
     final db = await AppDb.get();
     var changed = false;
     await db.transaction((txn) async {
@@ -91,7 +91,7 @@ class SyncRepo {
         final id = '${r['id']}';
         final isSetting = tbl == 'settings';
         if (isSetting ? !kSyncedSettings.contains(id) : !kSyncTables.containsKey(tbl)) continue;
-        if (!includeOwn && r['device'] == device) continue; // this phone's own change coming back (not when re-fetching true data)
+        if (r['device'] == device) continue; // this phone's own change coming back
         final ts = (r['client_ts'] as num).toInt();
         final pend = await txn.query('sync_outbox', where: 'tbl=? AND row_id=?', whereArgs: [tbl, id]);
         if (pend.isNotEmpty) {
