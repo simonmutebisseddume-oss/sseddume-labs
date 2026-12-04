@@ -34,7 +34,7 @@ class _SetupScreenState extends State<SetupScreen> {
   }
 
   Future<void> _generateLicence({bool silent = false}) async {
-    if (!context.app.cloudAvailable) return;
+    if (!CloudAuth.hasClient) return;
     final pw = _installerPw.text.trim();
     final spec = _plainSpec.text.trim();
     if (pw.isEmpty || spec.isEmpty) {
@@ -74,7 +74,7 @@ class _SetupScreenState extends State<SetupScreen> {
     }
     setState(() => _busy = true);
     try {
-      if (context.app.cloudAvailable && _autoLicence.text.trim().isEmpty) {
+      if (CloudAuth.hasClient && _autoLicence.text.trim().isEmpty) {
         await _generateLicence(silent: false);
         if (!mounted) return;
         if (_autoLicence.text.trim().isEmpty) {
@@ -99,7 +99,7 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final showLicenceBox = context.app.cloudAvailable;
+    final showLicenceBox = CloudAuth.hasClient;
     return Scaffold(
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
@@ -278,7 +278,7 @@ class _LoginScreenState extends State<LoginScreen> {
             onPressed: _busy ? null : _go,
             child: Padding(padding: const EdgeInsets.all(12), child: Text(_busy ? '...' : t('login'))),
           ),
-          if (app.cloudAvailable)
+          if (CloudAuth.hasClient)
             TextButton(
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecoverOwnerScreen())),
               child: Text(t('recover_owner')),
