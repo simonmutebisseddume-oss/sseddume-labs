@@ -54,6 +54,10 @@ class CloudAuth {
         return 'cloud_username_taken';
       case 'too_many_attempts':
         return 'cloud_too_many';
+      case 'server_error':
+        return 'cloud_server_error';
+      case 'create_failed':
+        return 'cloud_create_failed';
       case 'bad_input':
         return 'cloud_bad_input';
       case 'not_allowed':
@@ -75,7 +79,15 @@ class CloudAuth {
     } on AppError {
       rethrow;
     } catch (e) {
-      throw AppError(looksOffline('$e') ? 'cloud_offline' : 'cloud_failed');
+      final s = '$e';
+      if (looksOffline(s)) throw const AppError('cloud_offline');
+      // Say what really happened instead of one vague message.
+      final m = RegExp(r'status:\s*(\d{3})').firstMatch(s);
+      final st = m == null ? 0 : int.parse(m.group(1)!);
+      if (st == 401 || st == 403) throw const AppError('cloud_http_auth');
+      if (st == 404) throw const AppError('cloud_http_missing');
+      if (st >= 500) throw const AppError('cloud_server_error');
+      throw const AppError('cloud_failed');
     }
   }
 
